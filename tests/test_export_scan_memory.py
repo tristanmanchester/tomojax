@@ -34,6 +34,7 @@ def measure(mode: str, folder: str, axis: str) -> None:
     assert resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before < 512 * 1024
 
 
+@pytest.mark.stress
 @pytest.mark.slow
 def test_two_gibibytes_of_lazy_projections_stay_bounded_both_ways(tmp_path):
     source = tmp_path / "source.h5"

@@ -19,10 +19,13 @@ if worker := os.environ.get("PYTEST_XDIST_WORKER"):
         cores = sorted(os.sched_getaffinity(0))
         index = int(worker.removeprefix("gw"))
         os.sched_setaffinity(0, cores[index % len(cores) :: count] or cores)
-    if os.environ.get("JAX_PLATFORMS") != "cpu":
+    if (
+        os.environ.get("JAX_PLATFORMS") != "cpu"
+        and "XLA_PYTHON_CLIENT_MEM_FRACTION" not in os.environ
+    ):
         # Bound each worker's JAX pool on the shared GPU. Contexts, CuPy and
         # library workspaces also need device memory outside these pools.
-        os.environ.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", f"{0.7 / count:.3f}")
+        os.environ.setdefault("XLA_CLIENT_MEM_FRACTION", f"{0.7 / count:.3f}")
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"

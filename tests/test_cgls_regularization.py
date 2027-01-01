@@ -58,14 +58,12 @@ def test_quadratic_gradient_matches_physical_edges_and_free_boundaries(shape):
     np.testing.assert_allclose(automatic, gradient_normal(jnp.asarray(volume), spacing), rtol=2e-6)
 
 
-@pytest.mark.parametrize("backend", ["jax", "cuda"])
+@pytest.mark.parametrize("backend", ["jax", pytest.param("cuda", marks=pytest.mark.gpu)])
 @pytest.mark.parametrize("interpolation", ["linear", "cubic"])
 @pytest.mark.parametrize("warm_start", [False, True])
 def test_gradient_regularized_cgls_matches_dense_augmented_system(
     backend, interpolation, warm_start
 ):
-    if backend == "cuda" and jax.default_backend() != "gpu":
-        pytest.skip("requires CUDA")
     shape, spacing = (3, 2, 2), (0.8, 1.2, 0.7)
     grid = Grid(*shape[::-1], *spacing)
     detector = Detector(5, 4, 0.7, 1.1, (0.13, -0.29))

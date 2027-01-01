@@ -9,6 +9,8 @@ import pytest
 
 from tomojax.core.host_transfer import copy_to_host, upload_host
 
+pytestmark = pytest.mark.cuda
+
 
 @pytest.mark.parametrize(
     "dtype", [np.bool_, np.uint8, np.int32, np.float32, np.float64, np.complex64]

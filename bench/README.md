@@ -320,7 +320,7 @@ projector comparison rather than being counted as successful measurements.
 For actual GPU regressions and memory safety:
 
 ```bash
-just test-cuda
+just test-cuda-full
 XLA_PYTHON_CLIENT_PREALLOCATE=false compute-sanitizer \
   --tool memcheck --error-exitcode=99 \
   .venv/bin/python -m pytest -q -m gpu \

@@ -283,8 +283,9 @@ markers = [
     "numerical: CPU numerical reconstruction/alignment tests that may compile JAX kernels",
     "gpu: requires GPU",
     "multi_device: exercises sharding or placement across devices",
+    "stress: multi-GiB storage or cold GPU memory qualification",
     "fresh_gpu: needs a GPU no other process holds; run in its own pytest process",
-    "cuda: requires Cuda-capable backend",
+    "cuda: exercise on CUDA as well as CPU when both backends are available",
     "slow: takes over about 10 s on a CPU; starts first, and the CPU gate leaves it to the GPU suite",
 ]
 

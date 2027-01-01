@@ -148,9 +148,31 @@ accelerator-smoke:
 qualify-gpu:
     ./tools/qualify_gpu.sh
 
-# Run the full suite locally. A revision requires a clean checkout at that commit.
+# Complete the CPU merge gate with CUDA, slow fits and CPU sharding.
 test-cuda commit="":
+    ./tools/cuda_gate.sh merge {{quote(commit)}}
+
+# Repeat the entire suite on CUDA, including storage and memory stress tests.
+test-cuda-full commit="":
     ./tools/cuda_gate.sh full {{quote(commit)}}
+
+# The GPU is free to share after the exclusive probes. Sharding uses CPUs only.
+[private]
+[parallel]
+cuda-merge: (cuda-shared "(gpu or cuda or slow or multi_device) and not fresh_gpu and not stress") test-sharding
+
+[private]
+[parallel]
+cuda-full: (cuda-shared "not fresh_gpu and not stress") test-sharding cuda-storage
+
+# Give the multi-GiB writers one queue so they never compete with each other.
+[private]
+cuda-storage:
+    uv run --no-sync pytest -q -rfEs -m "stress and not fresh_gpu" --junitxml=.artifacts/cuda/storage.xml
+
+[private]
+cuda-shared selection:
+    uv run --no-sync pytest -q -rfEs -m {{quote(selection)}} -n "${TOMOJAX_CUDA_WORKERS:-3}" --dist worksteal --junitxml=.artifacts/cuda/suite.xml
 
 # Run the hardware sharing checks on a host with at least two visible GPUs.
 test-cuda-multi commit="":
@@ -216,15 +238,20 @@ ci-smokes: smoke examples accelerator-smoke
 ci-tests:
     JAX_PLATFORMS=cpu uv run --no-sync pytest -q tests -m "not gpu and not slow" {{parallel}}
 
-# Local CPU merge gate. Run test-cuda separately for the same commit.
+# Run both local merge gates against the same clean checkout.
+[parallel]
+pre-merge commit="HEAD": merge-gate (test-cuda commit)
+
+# Local CPU merge gate. Keep Rust tests from competing with every pytest worker.
 [env("UV_PROJECT_ENVIRONMENT", justfile_directory() / ".venv-cpu")]
+[env("RUST_TEST_THREADS", env("RUST_TEST_THREADS", "4"))]
 merge-gate:
     ./tools/cpu_gate.sh just merge-sync-cpu
 
 [private]
 merge-sync-cpu:
     command -v g++ >/dev/null
-    uv sync --locked --extra cpu --dev
+    uv sync --locked --extra cpu --dev --group examples
     just merge-checks-cpu
 
 [private]

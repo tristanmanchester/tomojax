@@ -29,10 +29,14 @@ if [[ $mode == multi ]]; then
     exec uv run --no-sync pytest -q -rfEs -m multi_device --junitxml="$out/multi.xml"
 fi
 
-# Each peak probe needs a fresh allocator and an otherwise idle card. The
-# second process can reuse its CUDA context across the remaining tests.
+# These tests launch their own CUDA processes and need an idle card.
+case "$mode" in
+    merge) exclusive='fresh_gpu and not stress' ;;
+    full) exclusive='fresh_gpu' ;;
+    *) echo "Unknown CUDA gate: $mode" >&2; exit 2 ;;
+esac
+
 cards=${CUDA_VISIBLE_DEVICES:-0}
 CUDA_VISIBLE_DEVICES=${cards%%,*} \
-    uv run --no-sync pytest -q -rfEs -m fresh_gpu --junitxml="$out/fresh.xml"
-uv run --no-sync pytest -q -rfEs -m 'not fresh_gpu' --junitxml="$out/suite.xml"
-just test-sharding
+    uv run --no-sync pytest -q -rfEs -m "$exclusive" --junitxml="$out/fresh.xml"
+exec just "cuda-$mode"

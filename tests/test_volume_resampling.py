@@ -50,7 +50,7 @@ def _eight_taps(volume, matrix):
     return result.reshape(volume.shape).astype(np.float32)
 
 
-@pytest.fixture(params=["cpu", "cuda"])
+@pytest.fixture(params=["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
 def backend(request, monkeypatch):
     if request.param == "cuda":
         if not cuda_backend() or importlib.util.find_spec("cupy") is None:
@@ -95,6 +95,7 @@ def test_affine_parameter_bits_survive_disabled_jax_x64_and_noncontiguous_storag
     np.testing.assert_allclose(actual, _eight_taps(volume, matrix), atol=2e-6, rtol=1e-7)
 
 
+@pytest.mark.gpu
 def test_explicit_cpu_array_retains_scipy_path_on_a_cuda_default_backend(monkeypatch):
     monkeypatch.setenv("TOMOJAX_CUDA_KERNELS", "1")
     cpu = jax.devices("cpu")[0]

@@ -10,6 +10,7 @@ import tomojax as tj
 from tomojax.recon import FBPConfig, FourierConfig
 
 
+@pytest.mark.cuda
 @pytest.mark.parametrize("method", ["fbp", "fourier", "parallel", "lamino"])
 @pytest.mark.parametrize("magnitude", [1, 5])
 @pytest.mark.parametrize("span", [220, 360])

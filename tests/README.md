@@ -1,18 +1,15 @@
 # Tests
 
-Run the CPU suite with `just test` and the local CPU merge gate with
-`just merge-gate` (which hides GPUs via bubblewrap on Linux and renders Studio
-screenshots through Mesa lavapipe).
+Run `just pre-merge HEAD` on a clean checkout with an idle GPU. It runs two checks in parallel.
 
-Run `just test-cuda` with an idle local GPU. It checks the CUDA backend, runs
-the memory probes on the first visible card, then runs the remaining tests in
-one process with all selected cards visible. The JUnit reports go in
-`.artifacts/cuda/`. The final pass runs `just test-sharding`, so a single-card
-machine still exercises the slow alignment fits across four logical CPU devices.
+- `just merge-gate` hides GPUs on Linux and runs the CPU tests, package checks, proofs and Studio verification.
+- `just test-cuda HEAD` runs the exclusive CUDA checks on the first visible card. Three pytest workers then share the GPU for the remaining CUDA and slow functional tests. At the same time, `just test-sharding` checks how TomoJAX divides work across four logical CPU devices.
 
-On a host with two or more GPUs, `just test-cuda-multi` runs the device sharing
-tests alone. Both CUDA commands accept a commit to check against a clean checkout.
-See [contributor checks](../CONTRIBUTING.md#run-checks).
+Set `TOMOJAX_CUDA_WORKERS=1` to run the shared tests in one worker on a smaller card. JUnit reports go in `.artifacts/cuda/`. Omit the commit from `just test-cuda` to test local edits.
+
+For releases, alignment memory planning and large-file storage, run `just merge-gate` and `just test-cuda-full HEAD`. The full CUDA run includes every test, including the cases already run on CPU. It measures cold GPU peaks before starting the shared workers. A separate process runs the storage tests one at a time alongside those workers.
+
+On a host with two or more GPUs, `just test-cuda-multi HEAD` runs the device sharing tests alone. See [contributor checks](../CONTRIBUTING.md#run-checks).
 
 ## Hosted CPU tests
 
@@ -46,8 +43,9 @@ for that filename on PATH. With no shared executable, the tests build locally.
   state. They run before the rest of the CUDA suite.
 - `multi_device` marks tests that distribute work or check placement across devices.
   Add `gpu` too when the test requires physical GPUs.
-- `cuda` and `slow` further describe applicable tests; use the full suite before
-  inferring that a focused selection covers an implementation change.
+- `cuda` runs the same test on CPU and CUDA. Use it when dispatch, placement or numerical behavior differs between the two.
+- `slow` moves functional tests over about ten CPU seconds to the CUDA gate.
+- `stress` reserves multi-GiB file transfers and cold GPU peak measurements for `just test-cuda-full`. Use `slow` with storage tests and `gpu` plus `fresh_gpu` with exclusive GPU probes.
 
 ## What the suite checks
 

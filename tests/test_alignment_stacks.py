@@ -379,6 +379,7 @@ def _assert_the_plan_is_the_peak(m):
 
 
 @pytest.mark.gpu
+@pytest.mark.stress
 @pytest.mark.fresh_gpu  # the probe's process needs the device's room, not what this one holds
 @pytest.mark.parametrize("geometry", ["laminography", "cone"])
 def test_the_plan_covers_a_levels_own_peak_and_not_much_more(geometry, peak_inputs):
@@ -391,6 +392,7 @@ def test_the_plan_covers_a_levels_own_peak_and_not_much_more(geometry, peak_inpu
 
 
 @pytest.mark.gpu
+@pytest.mark.stress
 @pytest.mark.fresh_gpu
 def test_the_plan_takes_the_larger_transient_where_the_prior_dominates(peak_inputs):
     # For smooth motion on 8000 views the spline factor outweighs the Schur solve. They never
@@ -402,6 +404,7 @@ def test_the_plan_takes_the_larger_transient_where_the_prior_dominates(peak_inpu
 
 
 @pytest.mark.gpu
+@pytest.mark.stress
 @pytest.mark.fresh_gpu
 def test_the_final_measured_poses_plan_the_full_motion_prior(peak_inputs):
     m = _level_peak(peak_inputs, 32, 21, 64, 48, 8000, stage="measured", motion="smooth")
@@ -410,6 +413,7 @@ def test_the_final_measured_poses_plan_the_full_motion_prior(peak_inputs):
 
 
 @pytest.mark.gpu
+@pytest.mark.stress
 @pytest.mark.fresh_gpu
 def test_a_level_started_from_a_coarser_levels_volume_plans_its_peak_the_same_way(peak_inputs):
     # The level upsamples the coarser level's volume into its own start volume, a program
@@ -421,6 +425,7 @@ def test_a_level_started_from_a_coarser_levels_volume_plans_its_peak_the_same_wa
 
 
 @pytest.mark.gpu
+@pytest.mark.stress
 @pytest.mark.fresh_gpu
 @pytest.mark.parametrize("geometry", ["laminography", "cone"])
 def test_the_refinement_plans_its_own_peak_the_same_way(geometry, peak_inputs):

@@ -29,6 +29,7 @@ To enable Git hooks in this checkout, run `uv run --no-sync prek install`. Run t
 | Command | Purpose |
 | --- | --- |
 | `just format` | Format and auto-fix lint issues with Ruff |
+| `just pre-merge [COMMIT]` | Run the CPU and CUDA merge checks in parallel on a clean checkout. Defaults to `HEAD` |
 | `just merge-gate` | Local CPU merge gate with lockfile sync, ratchets, wire drift, docs, Lean proofs and mutations, `ci-tests` (`not gpu and not slow`), and software-rendered Studio screenshots |
 | `just edit-check` | Check formatting, lint and types across the project in parallel |
 | `just contract-check` | Check architecture, API and code-health records, solver mutations, CPU test selection, documentation vocabulary and generated wire files |
@@ -47,14 +48,15 @@ To enable Git hooks in this checkout, run `uv run --no-sync prek install`. Run t
 | `just package` | Build sdist and wheel, run `twine check --strict`, and smoke-test the installed wheel |
 | `just ci` | CPU gate: static checks, package build and smoke test, example, the CPU tests except those marked `slow`, and small analytic benchmarks |
 | `just qualify-gpu` | Check one local CUDA GPU against physical ray matrices, analytic data, and ASTRA. Requires the [benchmark dependencies](bench/README.md#repeat-the-single-gpu-checks). |
-| `just test-cuda [COMMIT]` | Run the full suite on local CUDA hardware, then check sharding on four CPU devices |
+| `just test-cuda [COMMIT]` | Run CUDA tests, slow functional tests and four-device CPU sharding alongside the CPU gate |
+| `just test-cuda-full [COMMIT]` | Run every test with CUDA visible, including cold GPU memory probes and multi-GiB storage tests, plus CPU sharding |
 | `just test-sharding` | Check how the solvers divide views and combine results on four logical CPU devices |
 | `just test-cuda-multi [COMMIT]` | Run the device sharing tests on two or more local GPUs |
 | `just guardrails` | Update the public API and code-health ratchet records after an intentional change |
 | `just studio-check` | Studio's `cargo fmt --check`, Clippy with `-D warnings`, workspace tests, and live-worker workflows on Rust 1.99.1 (with GPUs hidden) |
 | `just studio-verify` | Build Studio and capture each workspace headless into `.artifacts/studio-snap/`, failing on a missing or blank image |
 
-`just check` formats files before running checks. Use `just ci` for read-only validation. Mark tests that take more than about 10 seconds on a CPU as `slow`. The parallel runner starts them first, and `just ci` leaves them to `just test-cuda`. Package recipes overwrite `dist/`, so store release artifacts elsewhere.
+`just check` formats files before running checks. Use `just ci` for read-only validation. Mark tests that take more than about 10 seconds on a CPU as `slow`. The CUDA gate starts slow functional tests first. See [test selection](tests/README.md#select-a-focused-check) for backend and stress markers. Package recipes overwrite `dist/`, so store release artifacts elsewhere.
 
 For changes to the PyTorch bridge, run the checks below with CUDA PyTorch, DeepInverse, and pytest installed in the same environment as TomoJAX. The [RAM 2 setup](docs/learned-reconstruction.md#set-up-the-watch-experiment) lists compatible versions. The bridge tests need no model weights. Point ty at that environment so it checks the actual autograd signatures. Pytest skips the bridge when PyTorch is absent.
 
@@ -72,13 +74,15 @@ python tools/check_numerical_equivalence.py --compare-baseline before.npz
 
 The check limits the RMS difference to `1e-3` of the baseline volume's RMS, each voxel difference to `2e-3` of the phantom's contrast and each fitted translation difference to `0.01` voxel. It also checks the error against ground truth, allowing `--tolerance` plus the error those differences could add.
 
-`just merge-gate` syncs its CPU dependencies into `.venv-cpu` so you can keep CUDA in `.venv`. On Linux, the CPU gate uses bubblewrap to hide graphics devices from every subprocess. Studio renders through Mesa lavapipe. Install `vulkan-swrast` on Arch Linux or `mesa-vulkan-drivers` on Debian-based distributions. The wrapper also accepts a private lavapipe manifest at `$XDG_CACHE_HOME/tomojax/lavapipe/lvp_icd.json`, with `~/.cache` as the default cache directory.
+Before merging, run `just pre-merge HEAD` with an idle GPU. It runs `just merge-gate` and `just test-cuda HEAD` together. The CPU gate covers ordinary tests. Mark CUDA-only cases with `gpu` and use `cuda` for tests that exercise distinct behavior on both backends. For changes to alignment memory planning or large-file storage, run `just test-cuda-full HEAD` with the CPU gate.
+
+`just merge-gate` syncs its CPU and gallery dependencies into `.venv-cpu` so you can keep CUDA in `.venv`. On Linux, the CPU gate uses bubblewrap to hide graphics devices from every subprocess. Studio renders through Mesa lavapipe. Install `vulkan-swrast` on Arch Linux or `mesa-vulkan-drivers` on Debian-based distributions. The wrapper also accepts a private lavapipe manifest at `$XDG_CACHE_HOME/tomojax/lavapipe/lvp_icd.json`, with `~/.cache` as the default cache directory.
 
 `tools/smoke_installed_wheel.py` creates a disposable environment outside the repository, installs the built wheel without a package cache (requiring a real GPU under `--extra cuda12`), and runs `simulate`, `reconstruct`, and `inspect --preview-dir` (checking the three central PNG previews).
 
 ## Check GPU results for a release
 
-Run `just merge-gate` and `just test-cuda HEAD` on the commit you plan to tag. The CUDA command checks that the working tree is clean and matches the named revision. Omit `HEAD` to test local edits. Leave the first visible GPU idle for the memory measurements. Set `CUDA_VISIBLE_DEVICES` to select the cards.
+Run `just merge-gate` and `just test-cuda-full HEAD` on the commit you plan to tag. The CUDA command checks that the working tree is clean and matches the named revision. Omit `HEAD` to test local edits. Leave the first visible GPU idle for the memory measurements. Set `CUDA_VISIBLE_DEVICES` to select the cards.
 
 For changes to device sharing, run `just test-cuda-multi HEAD` on a machine with at least two NVIDIA GPUs. On a fresh host, check out the same commit and run `just setup --cuda` first. The CPU tests check how work is divided. The hardware run also checks transfers between cards and CUDA kernels on each card.
 
@@ -91,7 +95,7 @@ For an independent check, give a reviewer the revision and the [reproduction com
 ## Make a release
 
 1. Update the version in `pyproject.toml` and `src/tomojax/_version.py`, then refresh `uv.lock`. Set the version and release date in `CITATION.cff` and add a matching `## <version> (<date>)` heading to `CHANGELOG.md`.
-2. Run `just merge-gate` and `just test-cuda HEAD` on that commit, then push to `main`.
+2. Run `just merge-gate` and `just test-cuda-full HEAD` on that commit, then push to `main`.
 3. The push starts CI. Optionally run `gh workflow run Release --ref main` for TestPyPI. Release waits for CI on that commit and stages its tested distributions. If the artifacts have expired, rerun CI on that commit first.
 4. Tag the same commit with `git tag v<version> <commit> && git push origin v<version>`. Release checks the package version and requires a successful full CI run on that commit on `main`. It publishes the tested wheel and sdist and the Linux x86-64, Linux Arm64 and macOS Arm64 Studio wheels through the tag-restricted `pypi` environment. The GitHub release includes the Studio tarballs and the version's changelog section. Versions containing `a`, `b`, `rc`, or `dev` are marked as pre-releases.
 

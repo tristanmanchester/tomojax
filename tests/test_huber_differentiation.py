@@ -170,7 +170,7 @@ def test_box_constrained_tv_proximal_is_the_joint_minimizer():
 
 
 @pytest.mark.numerical
-@pytest.mark.skipif(jax.default_backend() != "gpu", reason="CUDA workspace")
+@pytest.mark.gpu
 @pytest.mark.parametrize("scales", [(1.0, 1.0, 1.0), (0.5, 1.2, 2.0)])
 @pytest.mark.parametrize("huber_delta", [None, 0.15])
 @pytest.mark.parametrize("mask_kind", ["none", "scalar", "row", "plane", "full"])
@@ -221,6 +221,7 @@ def test_cuda_tv_slabs_preserve_boundaries_and_input_ownership(
         )
 
 
+@pytest.mark.cuda
 @pytest.mark.numerical
 @pytest.mark.parametrize("scales", [(1.0, 1.0, 1.0), (0.5, 1.2, 2.0)])
 def test_tv_platform_dispatch_preserves_input_and_radius_derivatives(monkeypatch, scales):
@@ -254,6 +255,7 @@ def test_tv_platform_dispatch_preserves_input_and_radius_derivatives(monkeypatch
         np.testing.assert_allclose(tangent, difference, rtol=2e-3, atol=5e-4)
 
 
+@pytest.mark.cuda
 @pytest.mark.numerical
 @pytest.mark.parametrize("delta", [None, 0.3])
 @pytest.mark.parametrize("lam", [0.0, 0.2])
@@ -320,6 +322,7 @@ def test_huber_proximal_matches_two_voxel_minimum(delta, cx):
         )
 
 
+@pytest.mark.cuda
 @pytest.mark.parametrize("delta", [0.0, 0.4])
 @pytest.mark.parametrize("masked", [False, True])
 def test_huber_proximal_dispatch_preserves_threshold_derivative(monkeypatch, delta, masked):

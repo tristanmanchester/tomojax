@@ -20,6 +20,7 @@ from tomojax.core.validation import (
 from tomojax.geometry import Detector, Grid, ParallelGeometry
 
 
+@pytest.mark.cuda
 @pytest.mark.parametrize("device", ["cpu", jax.devices("cpu")[0]])
 def test_backend_policy_respects_selected_cpu_without_changing_capability(device):
     capability = cuda_backend(jax.default_backend())

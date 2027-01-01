@@ -115,14 +115,11 @@ def test_fused_pose_update_matches_explicit_jacobian_and_reuses_residual(interpo
     np.testing.assert_allclose(loss, evaluated, rtol=2e-6)
 
 
-@pytest.mark.parametrize("backend", ["jax", "cuda"])
+@pytest.mark.parametrize("backend", ["jax", pytest.param("cuda", marks=pytest.mark.gpu)])
 def test_streamed_line_search_matches_stacked_candidates_and_ties(backend):
-    import jax
     import jax.numpy as jnp
     from pose_recovery import workflow_functions
 
-    if backend == "cuda" and jax.default_backend() != "gpu":
-        pytest.skip("requires CUDA")
     case = fixture(16, 5, "lamino", 325, 0.005, 0.25)
     g, d = case["grid"], case["detector"]
     x, nominal, y = (jnp.asarray(case[k]) for k in ("volume", "nominal", "data"))

@@ -38,6 +38,7 @@ def test_plane_is_the_requested_full_result(geometry, axis, index):
     )
 
 
+@pytest.mark.cuda
 def test_iterative_slice_retains_global_stopping_and_rejects_unsupported_geometry():
     grid = tj.Grid(6, 4, 3, 1, 1, 1)
     geom = tj.ParallelGeometry(grid, tj.Detector(8, 3, 1, 1), np.arange(7) * 23.0)

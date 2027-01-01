@@ -28,6 +28,7 @@ def _geometry(kind):
     return tj.ParallelGeometry(*args)
 
 
+@pytest.mark.cuda
 @pytest.mark.parametrize("kind", ["parallel", "parallel-rolled", "lamino", "lamino-rolled", "cone"])
 def test_operator_matches_functions_and_independent_transpose(kind):
     geometry = _geometry(kind)
@@ -112,6 +113,7 @@ def test_snapshot_grid_override_and_shape_checks():
         operator.adjoint(expected[:, :-1])
 
 
+@pytest.mark.cuda
 def test_equal_calls_share_a_projector_until_a_setting_changes(monkeypatch):
     # check-public-imports: allow-private
     from tomojax.recon._operators import _projector

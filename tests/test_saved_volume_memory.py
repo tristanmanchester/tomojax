@@ -31,6 +31,7 @@ def measure(mode: str, folder: str) -> None:
     assert change < 256 * 1024, f"{mode} increased resident memory by {change / 1024:.1f} MiB"
 
 
+@pytest.mark.stress
 @pytest.mark.slow
 def test_native_volume_stays_bounded_on_save_and_load(tmp_path):
     with (tmp_path / "pixels").open("wb") as stream:

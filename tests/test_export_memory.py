@@ -82,6 +82,7 @@ def write_noise(path: Path, depth: int) -> None:
             rng.random((1024, 1024), np.float32).tofile(stream)
 
 
+@pytest.mark.stress
 @pytest.mark.slow
 @pytest.mark.parametrize("axis", ["z", "x"])
 def test_two_gibibytes_stay_bounded_across_formats_and_stack_axes(tmp_path, axis):
@@ -100,6 +101,7 @@ def test_two_gibibytes_stay_bounded_across_formats_and_stack_axes(tmp_path, axis
     (tmp_path / "source").unlink()
 
 
+@pytest.mark.stress
 @pytest.mark.slow
 def test_transposed_zarr_stays_bounded_with_concurrent_codecs(tmp_path):
     # A transposed slab used to touch 128 partial chunks in one assignment.
@@ -111,6 +113,7 @@ def test_transposed_zarr_stays_bounded_with_concurrent_codecs(tmp_path):
         subprocess.run([sys.executable, __file__, "read", *args], check=True)
 
 
+@pytest.mark.stress
 @pytest.mark.slow
 def test_bigtiff_offsets_cross_four_gibibytes(tmp_path):
     from tools.check_big_tiff import big_stacks

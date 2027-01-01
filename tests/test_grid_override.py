@@ -118,6 +118,7 @@ def test_grid_override_reconstruction_recovers_a_known_image(kind):
     assert np.linalg.norm(image - truth) / np.linalg.norm(truth) < 2e-4
 
 
+@pytest.mark.cuda
 @pytest.mark.parametrize("kind", ["parallel", "lamino"])
 def test_public_projection_matches_independent_view_groups(kind, monkeypatch):
     monkeypatch.setenv("TOMOJAX_CUDA_KERNELS", "1")
