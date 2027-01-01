@@ -200,7 +200,7 @@ architecture-check:
 # tests share the selected accelerator and run in sequence.
 [private]
 [parallel]
-ci-preflight: lock-check format-check lint typecheck docstrings imports package
+ci-preflight: lock-check format-check lint typecheck docstrings imports contract-check package
 
 ci:
     ./tools/cpu_gate.sh just ci-cpu

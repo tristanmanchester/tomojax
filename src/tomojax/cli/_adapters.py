@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import msgspec
-import numpy as np
 
 import tomojax as tj
 from tomojax import interactive, progress
@@ -36,6 +35,7 @@ from tomojax._workflow.resources import sample
 from tomojax.cli import execution as ex, operations as op, products as p
 from tomojax.cli._arguments import (
     arguments,
+    input_array,
     open_arguments,
     scan_layout,
     scan_source,
@@ -525,7 +525,7 @@ class Admission:
         poses = arguments(operation, self.context, omit=("source",), layout_only=self.validating)[
             "poses"
         ]
-        assert poses is None or isinstance(poses, np.ndarray)
+        poses = input_array("poses", poses)
         try:
             posed = item.with_poses(poses)
         except ValueError as err:

@@ -151,8 +151,6 @@ def indexed(storage: Storage, data: np.ndarray | h5py.Dataset) -> Array:
 
 
 def pixels(data: ex.Readable | WindowedFrames, ranges: tuple[range, ...]) -> np.ndarray:
-    import jax
-
     from tomojax.core.projections import ProjectionSource
 
     if isinstance(data, ProjectionSource):
@@ -172,9 +170,7 @@ def pixels(data: ex.Readable | WindowedFrames, ranges: tuple[range, ...]) -> np.
     if windowed(data):
         return frame_pixels(data, ranges, READ_BYTES)
     keys = tuple(slice(r.start, r[-1] + 1, r.step) for r in ranges)
-    if isinstance(data, np.ndarray | h5py.Dataset | jax.Array | ex.Feature):
-        return np.asarray(data[keys])
-    return np.asarray(data[keys[0]])[(slice(None), *keys[1:])]
+    return np.asarray(data[keys])
 
 
 def browse(

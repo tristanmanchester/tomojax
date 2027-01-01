@@ -23,7 +23,10 @@ class ConstantViews:
     def __len__(self) -> int:
         return self.shape[0]
 
-    def __getitem__(self, views: slice | int | np.ndarray) -> np.ndarray:
+    def __getitem__(self, views: slice | int | np.ndarray | tuple[int | slice, ...]) -> np.ndarray:
+        if isinstance(views, tuple):
+            self.requests.append(int(np.size(self.levels[views[0]])))
+            return np.broadcast_to(self.levels[:, None, None], self.shape)[views]
         levels = self.levels[views]
         if np.isscalar(levels):
             return np.full(self.shape[1:], levels, self.dtype)

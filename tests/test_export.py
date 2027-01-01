@@ -377,3 +377,24 @@ def test_zarr_labels_and_missing_optional_dependency(tmp_path, monkeypatch):
         with pytest.raises(tj.InvalidParameter, match=r"tomojax\[zarr\]"):
             tj.export(absent, item, dry_run=dry)
     assert not absent.exists()
+
+
+def test_export_source_slices_a_lazy_volume_before_conversion():
+    from tomojax._loading.files import export_source
+
+    item = indexed()
+    region = (slice(1, 4), slice(3, 5), slice(0, 2))
+
+    class Lazy:
+        shape = item.grid.shape
+        dtype = item.volume.dtype
+
+        def __len__(self):
+            return self.shape[0]
+
+        def __getitem__(self, key):
+            assert key == region
+            return item.volume[key]
+
+    source = export_source(item, samples=Lazy())
+    np.testing.assert_array_equal(source.read(region), item.volume[region])

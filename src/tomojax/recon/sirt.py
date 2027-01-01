@@ -45,6 +45,7 @@ from tomojax.recon._volume_storage import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tomojax.core import checkpoint
     from tomojax.geometry import Detector, Geometry, Grid, ParallelGeometry
 
     from ._chunks import Drive
@@ -716,7 +717,9 @@ class SIRTCall:
         hosted = host_volumes(grid, cfg, backend, required=out is not None or rows)
         if axial:
             assert not isinstance(projections, RowReader)
-            result = self._slabs(geometry, grid, detector, projections, init_x, cfg)
+            result = self._slabs(
+                geometry, grid, detector, projections, init_x, cfg, backend, iterations
+            )
             if result is not None:
                 return result
         from ._discrepancy import estimate
@@ -861,6 +864,8 @@ class SIRTCall:
         projections: jax.Array | np.ndarray,
         init_x: jax.Array | np.ndarray | None,
         cfg: SIRTConfig,
+        backend: Backend,
+        iterations: int,
     ) -> tuple[np.ndarray, SIRTReport] | None:
         """Plan translated independent planes while retaining this call's cache."""
 
@@ -880,6 +885,20 @@ class SIRTCall:
                 config=replace(cfg, support=support),
             )
 
+        def restore(finished: checkpoint.Slabs) -> SIRTReport:
+            report = restored_sirt(finished)
+            if report is not None:
+                return report
+            # A completed fixed-budget run predating saved reports still has
+            # known sweep counts. No residual or noise measurement was saved.
+            return {
+                **sirt_stopping(iterations, None, None, math.prod(projections.shape)),
+                "acceleration": cfg.accelerated,
+                "subset_updates": iterations * cfg.subsets,
+                "projector_backend": backend,
+                "measurement_noise_rms": None,
+            }
+
         return axial_slabs(
             geometry,
             grid,
@@ -889,6 +908,6 @@ class SIRTCall:
             support=cfg.support,
             config=cfg,
             solve=solve_slab,
-            restore=restored_sirt,
+            restore=restore,
             summarize=sirt_slab_report if cfg.iterations is None and cfg.subsets == 1 else None,
         )

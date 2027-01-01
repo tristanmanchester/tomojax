@@ -275,10 +275,14 @@ def _coerce_scalar(action: argparse.Action, value: ConfigValue) -> ConfigValue:
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise TypeError(f"expected a number, got {type(value).__name__}")
         return float(value)
+    if action.type is str:
+        return str(value)
     coercer = action.type
     if not callable(coercer):
         raise TypeError(f"unknown argument type {coercer!r}")
-    return coercer(str(value))
+    if not isinstance(value, str):
+        raise TypeError(f"expected a string, got {type(value).__name__}")
+    return coercer(value)
 
 
 def _validate_choices(

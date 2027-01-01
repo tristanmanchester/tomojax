@@ -505,13 +505,13 @@ def checked(state: Flags, backend: Backend, *, solve: Solve, **settings: Unpack[
     return solve(**settings)
 
 class Solver:
-    def indirect(self):
-        def step():
+    def indirect(self) -> bool:
+        def step() -> bool:
             flags = {}
             return flags.get("verified")
         return step()
 
-def indirect(flags):
+def indirect(flags) -> None:
     flags["verified"] = True
 """
     path = guardrails.SRC / "recon/example.py"
@@ -522,6 +522,42 @@ def indirect(flags):
         "untyped_callbacks": ["example.run.solve"],
         "open_settings": ["example.run"],
     }
+
+
+def test_solver_ratchets_cover_mapping_results_and_named_state():
+    guardrails = _guardrails()
+    source = """
+def missing(): ...
+def bare() -> tuple[Array, dict]: ...
+def loose() -> "Mapping[str, object]": ...
+def nested() -> dict[str, typing.Mapping[str, object]]: ...
+def typed() -> tuple[Array, Mapping[str, float]]: ...
+def label() -> Annotated[Literal["dict"], "Mapping"]: ...
+def progress(solver_state: Mapping[str, float]) -> None: ...
+def recorded(self) -> bool:
+    return self.stop_flags["converged"]
+def restored(iteration_state) -> int:
+    return iteration_state.get("step", 0)
+"""
+    path = guardrails.SRC / "recon/example.py"
+    debt = guardrails._solver_contracts({path: (source, ast.parse(source))})
+    assert debt["open_reports"] == [
+        "example.bare",
+        "example.loose",
+        "example.missing",
+        "example.nested",
+    ]
+    assert debt["state_dicts"] == ["example.progress", "example.recorded", "example.restored"]
+
+
+def test_method_config_rejects_settings_specific_to_other_methods():
+    from tomojax.recon.api import method_config
+
+    # The shared keyword vocabulary is static. Applicability depends on the selected solver.
+    with pytest.raises(ValueError, match="tv_weight"):
+        method_config("cgls", tv_weight=0.1)
+    with pytest.raises(ValueError, match="backend"):
+        method_config("cgls", backend="numpy")
 
 
 def test_wire_reconstruction_choices_match_dispatch():

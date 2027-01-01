@@ -2,15 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-import msgspec
-
-from tomojax.io.inspection_types import LoadingReport
-
-if TYPE_CHECKING:
-    pass
-
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from functools import partial
@@ -21,14 +12,15 @@ from pathlib import Path
 
 import h5py
 from h5py import h5o
+import msgspec
 import numpy as np
 
 from tomojax import progress
-from tomojax._data import FrameStack, Hdf5Frames, PinnedFrames
+from tomojax._data import Hdf5Frames, PinnedFrames
 from tomojax._loading.registration import registered_member, unit_of
 from tomojax._scan.model import Alignment, Reconstruction, Scan, projection_record
 from tomojax._scan.simulation import Simulation
-from tomojax._typed_arrays import object_mapping
+from tomojax._typed_arrays import FrameReader, has_window, object_mapping
 from tomojax.core.input_files import input_hdf5, input_path, open_input_hdf5, reading
 from tomojax.core.registration import recorded_length_unit
 from tomojax.geometry import Grid
@@ -43,6 +35,7 @@ from tomojax.io.api import (
     registered_members,
     volume_entry,
 )
+from tomojax.io.inspection_types import LoadingReport
 from tomojax.io.projection_layout import MatlabFrames, ProjectionPixels, ProjectionStorage
 from tomojax.wire.arrays import Array, Axis, Coordinates, Hdf5, Member, Storage
 
@@ -278,7 +271,9 @@ def source_identity(pixels: object) -> tuple[int, ...] | None:
 
 
 def export_source(
-    item: Reconstruction | Simulation | Alignment | Scan, *, samples: ProjectionPixels | None = None
+    item: Reconstruction | Simulation | Alignment | Scan,
+    *,
+    samples: ProjectionPixels | FrameReader | None = None,
 ) -> ExportSource:
     """Pair a member's window reader with its geometry and acquisition record."""
     from tomojax._scan.records import result_dataset
@@ -307,16 +302,9 @@ def export_source(
         _ = input_path(Path(storage.path), container=True)
 
     def read(region: tuple[slice, ...]) -> np.ndarray:
-        import jax
-
-        from tomojax.core.projections import ProjectionSource
-
-        if isinstance(pixels, FrameStack | MatlabFrames):
+        if has_window(pixels):
             views, rows, cols = region
-            return pixels.frames_at(views).window(rows, cols)[:]
-        if not isinstance(pixels, np.ndarray | jax.Array | ProjectionSource):
-            views, rows, cols = region
-            return pixels[views][:, rows, cols]
+            return pixels.window(rows, cols)[views]
         data = np.asarray(pixels[region])
         if mapped is not None and isinstance(pixels, np.ndarray):
             # Read the live mapping, including private edits made after a rename.

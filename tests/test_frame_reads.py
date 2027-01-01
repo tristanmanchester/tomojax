@@ -59,3 +59,45 @@ def test_a_delegated_shape_keeps_the_bounded_copy() -> None:
     np.testing.assert_array_equal(copied, values)
     # Copied by ranges of views into a host-owned output, not read whole by np.array.
     assert read and all(isinstance(key, slice) for key in read)
+
+
+def test_lazy_array_reads_include_the_requested_detector_window():
+    from tomojax.core.registration import correction_images
+    from tomojax.corrections.calibration import row_window
+
+    data = np.arange(120, dtype=np.float32).reshape(4, 5, 6)
+
+    class Lazy:
+        shape = data.shape
+        dtype = data.dtype
+
+        def __len__(self):
+            return len(data)
+
+        def __getitem__(self, key):
+            assert isinstance(key, tuple) and len(key) == 3
+            assert key[1] != slice(None)
+            return data[key]
+
+    source = Lazy()
+    np.testing.assert_array_equal(row_window(source, slice(1, 3)), data[:, 1:3])
+    images = correction_images(source, data, np.arange(4), 1, "counts")
+    np.testing.assert_array_equal(images["before"].data, data[:, 2])
+    np.testing.assert_array_equal(
+        pixels(source, (range(4), range(1, 2), range(1, 5))), data[:, 1:2, 1:5]
+    )
+
+
+def test_registered_preview_accepts_host_array_like_planes():
+    import tomojax as tj
+    from tomojax.core.registration import planes
+
+    grid = tj.Grid(4, 3, 2, 1, 1, 1)
+    data = np.arange(24, dtype=np.float32).reshape(grid.shape)
+
+    class Volume:
+        def __getitem__(self, key):
+            return memoryview(data[key])
+
+    result = planes(Volume(), grid)
+    np.testing.assert_array_equal(result["z"].data, data[1])

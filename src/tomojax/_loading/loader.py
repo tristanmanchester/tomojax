@@ -630,7 +630,7 @@ class Frames:
         def crop(frames: FrameReader | np.ndarray | None) -> FrameReader | np.ndarray | None:
             if frames is None or has_window(frames):
                 return None if frames is None else frames.window(rows, cols)
-            return np.asarray(frames)[:, rows, cols]
+            return np.asarray(frames[:, rows, cols])
 
         counts, flats, darks = crop(self.counts), crop(self.flats), crop(self.darks)
         return replace(

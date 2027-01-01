@@ -5,7 +5,6 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, TypedDict
 
-import msgspec
 import numpy as np
 
 from tomojax.core.geometry.base import Detector, DetectorDict, Grid, GridDict
@@ -34,9 +33,9 @@ class _RecordedDetector(TypedDict, total=False):
 
     nu: int
     nv: int
-    du: float
-    dv: float
-    det_center: list[float]
+    du: float | None
+    dv: float | None
+    det_center: list[float] | None
 
 
 type DatasetValue = (
@@ -56,9 +55,9 @@ type LoadedDataset = dict[str, DatasetValue]
 
 def copied_object(value: object, key: str = "geometry_meta") -> JsonObject:
     """Copy an external JSON object, preserving its extra acquisition fields."""
-    if not isinstance(value, dict):
+    if not isinstance(value, Mapping):
         raise TypeError(f"saved {key} must be a JSON object, not {type(value).__name__}")
-    return deepcopy(value)
+    return deepcopy(dict(value))
 
 
 def _json_object(data: Mapping[str, object], key: str) -> JsonObject | None:
@@ -166,8 +165,8 @@ class NXTomoMetadata:
     alignment_poses: np.ndarray | None = field(default=None, kw_only=True)
     angles: np.ndarray | None = None
     image_key: np.ndarray | None = None
-    grid: Grid | GridDict | None = None
-    detector: Detector | DetectorDict | _RecordedDetector | None = None
+    grid: Grid | GridDict | JsonObject | None = None
+    detector: Detector | DetectorDict | _RecordedDetector | JsonObject | None = None
     geometry_type: str = "parallel"
     geometry_meta: JsonObject | None = None
     volume: np.ndarray | jax.Array | None = None
@@ -220,9 +219,9 @@ class NXTomoMetadata:
             else None,
             angles=_copy_array_metadata(data.get("angles")),
             image_key=_copy_array_metadata(data.get("image_key")),
-            grid=msgspec.convert(data.get("grid"), type=GridDict | None),
-            # An incomplete saved detector stays a mapping: load_frames may complete it.
-            detector=msgspec.convert(data.get("detector"), type=_RecordedDetector | None),
+            # Preserve optional and vendor fields until geometry is materialized.
+            grid=_json_object(data, "grid"),
+            detector=_json_object(data, "detector"),
             geometry_type="parallel" if geometry_type is None else str(geometry_type),
             geometry_meta=_json_object(data, "geometry_meta"),
             volume=_copy_array_metadata(data.get("volume")),

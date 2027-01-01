@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
@@ -47,7 +48,7 @@ class Correction:
         return {"name": self.name, "settings": dict(self.settings), "found": dict(self.found)}
 
     @classmethod
-    def from_dict(cls, value: dict[str, object]) -> Correction:
+    def from_dict(cls, value: Mapping[str, object]) -> Correction:
         """Restore a correction record from a dictionary.
 
         Parameters
@@ -78,6 +79,6 @@ def _short(value: Json) -> str:
 def _fields(value: object) -> dict[str, Json]:
     if value is None:
         return {}
-    if not isinstance(value, dict):
+    if not isinstance(value, Mapping):
         raise TypeError("correction fields must be a mapping")
     return dict(value)

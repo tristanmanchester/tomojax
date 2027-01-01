@@ -405,9 +405,7 @@ def correction_preview(
         source, steps, epsilon, views_per_batch, binning, flat_weights
     )
     counts = source.counts
-    before = (
-        counts.window(native, slice(None))[:] if has_window(counts) else counts[:][:, native, :]
-    )
+    before = counts.window(native, slice(None))[:] if has_window(counts) else counts[:, native, :]
     return CorrectionBand(
         np.array(before, copy=True), projections.rows(low, high), kept, result_detector
     )

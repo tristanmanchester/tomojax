@@ -122,9 +122,14 @@ The reconstruction ratchets name each function with open reports, dictionary
 state, unrestricted choices, unchecked callbacks or untyped keyword options.
 For new solver code, give state named fields, describe fixed diagnostic keys
 with `TypedDict`, and match every method with an `assert_never` fallback.
-Keep free-form input metadata at the boundary. The mutation test checks that
-ty rejects wrong field names, termination values and array roles. Numerical
-references and recovery tests still check the behavior of valid programs.
+Keep free-form input metadata at the boundary.
+
+The fast checks give feedback on mistakes without waiting for JAX compilation
+or a GPU. The mutation test checks that ty rejects wrong field names,
+termination values and array roles. The selected method determines which
+settings apply, so `method_config` also validates them at runtime. For example,
+`tv_weight` is a known keyword but CGLS rejects it. Numerical comparisons and
+recovery tests still check reconstruction accuracy and checkpoint behavior.
 
 After an intentional change (or when a ratchet drops), run `just guardrails` and commit the updated records. Do not raise a ratchet to make a change pass; fix the code instead, or explain why the debt is justified in the commit message.
 

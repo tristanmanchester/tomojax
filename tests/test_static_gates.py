@@ -62,6 +62,24 @@ def test_lightweight_module_import_is_lazy(module: str) -> None:
     assert result.returncode == 0, f"import {module} exited {result.returncode}\n{result.stderr}"
 
 
+def test_host_plane_and_export_reads_do_not_import_accelerators() -> None:
+    script = """
+import numpy as np
+import tomojax as tj
+from tomojax._loading.files import export_source
+from tomojax.core.registration import planes
+
+grid = tj.Grid(3, 3, 3, 1, 1, 1)
+volume = np.ones(grid.shape)
+planes(volume, grid)
+geometry = tj.ParallelGeometry(grid, tj.Detector(3, 3, 1, 1), [0])
+item = tj.Reconstruction(volume, geometry, "test", {})
+export_source(item).read((slice(0, 1),) * 3)
+"""
+    result = _python("-c", _without_accelerator_imports(script))
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize("generator", ["build_wire_options.py", "build_wire_schemas.py"])
 def test_wire_files_are_current(generator: str) -> None:
     result = _python(f"tools/{generator}", "--check")

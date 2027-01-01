@@ -126,3 +126,47 @@ def test_metadata_copies_own_their_nested_dictionaries():
     copied.align_gauge["fixed"]["views"].append(1)
     assert dataset.geometry_metadata == {"acquisition": {"axis_status": "recorded", "paths": ["a"]}}
     assert dataset.align_gauge["fixed"] == {"views": [0]}
+
+
+def test_external_geometry_keeps_nulls_numpy_scalars_and_vendor_fields():
+    from dataclasses import asdict
+
+    grid = tj.Grid(4, 4, 3, 1, 1, 1)
+    detector = {
+        "nu": np.int64(4),
+        "nv": 3,
+        "du": np.float32(0.5),
+        "dv": None,
+        "det_center": None,
+        "vendor": {"modes": [1, 2]},
+    }
+    data = {"grid": asdict(grid), "detector": detector, "angles": np.arange(2)}
+    record = NXTomoMetadata.from_dataset(data)
+    assert record.grid == data["grid"]
+    assert record.detector == detector
+    assert isinstance(record.detector, dict)
+    assert dict(record.detector)["vendor"] is not detector["vendor"]
+    loaded = ProjectionDataset.from_nxtomo(
+        LoadedNXTomo(projections=np.zeros((2, 3, 4), np.float32), metadata=record)
+    )
+    assert loaded.grid == grid
+    assert loaded.detector is None
+    assert loaded.to_nxtomo_metadata().detector == detector
+
+
+def test_read_only_geometry_and_correction_mappings_with_device_angles():
+    from types import MappingProxyType
+
+    import jax.numpy as jnp
+
+    from tomojax.corrections import Correction
+    from tomojax.io import build_geometry_from_dataset_metadata
+
+    detector = tj.Detector(4, 3, 1, 1)
+    meta = {"detector": MappingProxyType(detector.to_dict()), "angles": jnp.arange(3)}
+    _, restored, geometry = build_geometry_from_dataset_metadata(meta)
+    assert restored == detector
+    np.testing.assert_array_equal(geometry.angles, np.arange(3))
+    fields = MappingProxyType({"count": 3})
+    correction = Correction.from_dict(MappingProxyType({"name": "sample", "settings": fields}))
+    assert correction.settings == {"count": 3}

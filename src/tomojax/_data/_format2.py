@@ -291,6 +291,7 @@ def write_projections(
         d = det.create_dataset("image_key", data=np.zeros(shape[0], np.int32))
         tables["image_key"] = {"path": d.name, "unit": "1"}
     fields = meta.detector.to_dict() if isinstance(meta.detector, Detector) else meta.detector or {}
+    fields = {k: v for k, v in fields.items() if v is not None}
     detector = Detector.from_dict(
         {"nu": shape[2], "nv": shape[1], "du": 1.0, "dv": 1.0, "det_center": [0.0, 0.0], **fields}
     )
@@ -346,7 +347,7 @@ def write_instrument(entry: h5py.Group, meta: NXTomoMetadata, unit: str) -> h5py
     det_info = meta.detector.to_dict() if isinstance(meta.detector, Detector) else meta.detector
     if det_info:
         for key, name in (("du", "x_pixel_size"), ("dv", "y_pixel_size")):
-            if key in det_info:
+            if det_info.get(key) is not None:
                 pitch = det.create_dataset(name, data=det_info[key])
                 if unit != "scan_length":
                     pitch.attrs["units"] = unit

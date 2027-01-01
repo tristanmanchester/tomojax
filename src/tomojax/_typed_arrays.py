@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Hashable
+from collections.abc import Hashable, Mapping
 import os
 from typing import TYPE_CHECKING, Protocol, TypeGuard
 
@@ -13,6 +13,7 @@ from tomojax._parameters import AnnotationModule
 
 if TYPE_CHECKING:
     import jax
+    from typing_extensions import TypeIs
 else:
     jax = AnnotationModule("jax")
 
@@ -21,7 +22,7 @@ type Float32Array = NDArray[np.float32]
 type Float64Array = NDArray[np.float64]
 
 
-class FrameReader(Protocol):
+class _Views(Protocol):
     """A detector stack readable by view without materializing the acquisition."""
 
     @property
@@ -50,7 +51,15 @@ def has_frame_selection(value: object) -> TypeGuard[SelectableFrames]:
     return callable(getattr(value, "frames_at", None))
 
 
-class WindowReader(Protocol):
+class _IndexedFrames(_Views, Protocol):
+    """Arrays such as HDF5 datasets can slice detector rows directly."""
+
+    def __getitem__(
+        self, key: slice | int | np.ndarray | tuple[int | slice, ...], /
+    ) -> np.ndarray: ...
+
+
+class WindowReader(_Views, Protocol):
     """A lazy stack that can restrict reads to a detector window."""
 
     def window(self, rows: slice, cols: slice) -> FrameReader:
@@ -58,7 +67,10 @@ class WindowReader(Protocol):
         ...
 
 
-def has_window(value: object) -> TypeGuard[WindowReader]:
+type FrameReader = WindowReader | _IndexedFrames
+
+
+def has_window(value: object) -> TypeIs[WindowReader]:
     """Whether a frame source offers bounded detector reads."""
     return callable(getattr(value, "window", None))
 
@@ -116,7 +128,7 @@ def object_list(value: object) -> list[object]:
 
 def object_mapping(value: object) -> dict[str, object]:
     """Copy a runtime mapping into a string-keyed object mapping."""
-    if not isinstance(value, dict):
+    if not isinstance(value, Mapping):
         return {}
     return {str(key): item for key, item in value.items()}
 

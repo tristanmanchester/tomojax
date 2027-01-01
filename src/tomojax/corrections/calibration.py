@@ -10,8 +10,8 @@ from jax import device_put
 import numpy as np
 
 from tomojax import progress
-from tomojax._data import FrameStack
 from tomojax._parameters import FLAT_WEIGHTS, FlatWeighting, flat_weighting
+from tomojax._typed_arrays import has_window
 
 from ._batches import correction_group
 from ._fields import CalibrationFrames, Fields, FlatFields, check_stack
@@ -75,13 +75,9 @@ def check_calibration_layout(frames: _CalibrationLayout) -> None:
 
 def row_window(stack: CalibrationFrames, rows: slice) -> CalibrationFrames:
     """Read a detector interval lazily when the acquisition supports windows."""
-    if isinstance(stack, FrameStack):
+    if has_window(stack):
         return stack.window(rows, slice(None))
-    window = getattr(stack, "window", None)
-    if window is not None:
-        read: Callable[[slice, slice], CalibrationFrames] = window
-        return read(rows, slice(None))
-    return stack[:, rows] if isinstance(stack, np.ndarray | jax.Array) else stack[:][:, rows]
+    return stack[:, rows, :]
 
 
 class Calibration(NamedTuple):

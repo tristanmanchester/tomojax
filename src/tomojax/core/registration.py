@@ -151,8 +151,6 @@ def planes(
     unit: str | None = None,
 ) -> dict[str, progress.Sample]:
     """Index first so only three planes leave the device, including private xyz storage."""
-    import jax
-
     unit = unit or length_unit.get()
     axes = volume_axes(grid, unit)
     images = {}
@@ -161,8 +159,9 @@ def planes(
         key: list[slice | int] = [slice(None)] * 3
         key[2 - i if reversed_axes else i] = index
         plane = volume[tuple(key)]
-        if not isinstance(plane, np.ndarray | jax.Array):  # a CuPy plane copies to the host
-            plane = plane.get()
+        get = getattr(plane, "get", None)
+        if callable(get):  # a CuPy plane copies to the host
+            plane = get()
         plane = np.asarray(plane)
         if observed is not None:
             plane = np.where(np.asarray(observed[tuple(key)]), plane, 0)
@@ -285,10 +284,6 @@ def correction_images(
     first_output_row: int = 0,
 ) -> dict[str, progress.Sample]:
     """Copy central native and corrected detector rows at their own registered coordinates."""
-    import jax
-
-    from tomojax.core.projections import ProjectionSource
-
     geom = source_geometry.get()
     unit = length_unit.get() if geom is not None else "pixel"
     detector = geom.detector if geom is not None else None
@@ -306,11 +301,7 @@ def correction_images(
         if has_window(data):  # a lazy frame source reads only this row
             pixels = data.window(slice(row, row + 1), slice(None))[:][:, 0, :]
         else:
-            pixels = (
-                data[:, row, :]
-                if isinstance(data, np.ndarray | jax.Array | ProjectionSource)
-                else data[:][:, row, :]
-            )
+            pixels = data[:, row, :]
         if name == "after":
             row += first_output_row
         angles = None if geom is None else np.asarray(geom.angles)[ids]

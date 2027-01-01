@@ -598,7 +598,7 @@ class tomojax.corrections.Correction(
         settings: 'dict[str, Json]' = <factory>,
         found: 'dict[str, Json]' = <factory>,
     ) -> None
-    .from_dict(cls, value: 'dict[str, object]') -> 'Correction'
+    .from_dict(cls, value: 'Mapping[str, object]') -> 'Correction'
     .to_dict(self) -> 'dict[str, Json]'
 class tomojax.corrections.Paganin(
         delta_beta: 'float',

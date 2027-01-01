@@ -807,3 +807,29 @@ def test_initialized_fista_keeps_checkpoint_volumes_in_public_axes(tmp_path: Pat
         np.testing.assert_allclose(saved, run_reference, atol=1e-5, rtol=2e-5)
         resumed = run(4, "cuda")
     np.testing.assert_array_equal(resumed, run(4, "cuda"))
+
+
+def test_direct_sirt_restores_fixed_budget_checkpoint_with_only_planes(tmp_path, monkeypatch):
+    monkeypatch.setattr("tomojax.backends.device_free_memory_bytes", lambda: 1)
+    scan = _scan()
+    expected = np.arange(np.prod(scan.grid.shape), dtype=np.float32).reshape(scan.grid.shape)
+    path = tmp_path / "legacy"
+    with checkpoint.checkpointing(path, described={}, operation="sirt"):
+        with checkpoint.slabs(expected) as saved:
+            saved.add(0, scan.grid.nz)
+        checkpoint.keep_checkpoint()
+
+    with checkpoint.checkpointing(path, described={}, operation="sirt"):
+        volume, report = tj.recon.sirt(
+            scan.geometry,
+            scan.grid,
+            scan.detector,
+            np.asarray(scan.projections),
+            config=SIRTConfig(iterations=3, subsets=2, backend="jax"),
+        )
+    np.testing.assert_array_equal(volume, expected)
+    assert report["effective_iterations"] == 3
+    assert report["subset_updates"] == 6
+    assert report["termination"] == "iteration_limit"
+    assert report["measurement_noise_rms"] is None
+    assert report["host_slabs"]

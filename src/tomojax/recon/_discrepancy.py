@@ -182,10 +182,12 @@ def sirt_stopping(
     }
 
 
-def restored_sirt(finished: checkpoint.Slabs) -> SIRTReport:
+def restored_sirt(finished: checkpoint.Slabs) -> SIRTReport | None:
     """Recover the last fixed-budget sweep after the final slab was saved."""
     import msgspec
 
+    if not finished.reports:  # Older fixed-budget checkpoints saved only planes.
+        return None
     return msgspec.convert(finished.reports[max(finished.reports)], type=SIRTReport)
 
 

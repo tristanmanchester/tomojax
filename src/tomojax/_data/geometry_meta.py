@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, is_dataclass, replace
 from typing import TYPE_CHECKING, Protocol, TypedDict, runtime_checkable
 
@@ -21,7 +21,6 @@ from tomojax.core.geometry import (
 from tomojax.core.geometry.transforms import rot_x, rot_y, rot_z
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
     from typing import TypeGuard
 
     from tomojax.core.geometry import ConeSegments
@@ -41,7 +40,7 @@ type JsonValue = None | bool | int | float | str | list[JsonValue] | dict[str, J
 class LoadedGeometryMetaRequired(TypedDict):
     """Required metadata for constructing a geometry object."""
 
-    detector: DetectorDict
+    detector: Mapping[str, object]
     angles: Sequence[float] | np.ndarray
 
 
@@ -78,6 +77,9 @@ GridOverride = Grid | tuple[int, int, int] | list[int] | None
 def loaded_geometry(meta: Mapping[str, object]) -> LoadedGeometryMeta:
     """Check the required geometry records at the public mapping boundary."""
     payload = dict(meta)
+    angles = payload.get("angles")
+    if angles is not None and not isinstance(angles, str | bytes):
+        payload["angles"] = np.asarray(angles)
     if not _has_geometry(payload):
         raise ValueError("Missing detector or angles in geometry metadata")
     return payload
@@ -86,11 +88,12 @@ def loaded_geometry(meta: Mapping[str, object]) -> LoadedGeometryMeta:
 def _has_geometry(data: Mapping[str, object]) -> TypeGuard[LoadedGeometryMeta]:
     detector = data.get("detector")
     angles = data.get("angles")
-    if not isinstance(detector, dict) or not isinstance(angles, Sequence | np.ndarray):
-        return False
-    if isinstance(angles, str | bytes):
-        return False
-    return "nu" in detector and "nv" in detector
+    return (
+        isinstance(detector, Mapping)
+        and "nu" in detector
+        and "nv" in detector
+        and isinstance(angles, np.ndarray)
+    )
 
 
 def _volume_shape_nxyz(volume_shape: Sequence[int] | None) -> tuple[int, int, int] | None:

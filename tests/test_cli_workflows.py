@@ -1198,3 +1198,28 @@ def test_correction_toml_matches_flags(tmp_path, capsys):
     first, second = tj.load(a), tj.load(b)
     assert first.corrections == second.corrections
     np.testing.assert_array_equal(first.projections, second.projections)
+
+
+@pytest.mark.parametrize("value", ["true", "123"])
+def test_config_does_not_turn_scalars_into_paths(tmp_path, capsys, value):
+    from tomojax.cli.config import parse_args_with_config
+    from tomojax.cli.reconstruct import build_parser
+
+    parser = build_parser()
+    parser.add_argument("--directory", type=Path)
+    path = tmp_path / "settings.toml"
+    path.write_text(f"directory = {value}\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        parse_args_with_config(parser, ["--config", str(path)])
+    assert exc.value.code == 2
+    assert "expected a string" in capsys.readouterr().err
+
+
+def test_config_accepts_integer_slice_index(tmp_path):
+    from tomojax.cli.config import parse_args_with_config
+    from tomojax.cli.reconstruct import build_parser
+
+    path = tmp_path / "settings.toml"
+    path.write_text("slices = 5\n", encoding="utf-8")
+    args, _ = parse_args_with_config(build_parser(), ["scan.nxs", "--config", str(path)])
+    assert args.slices == "5"

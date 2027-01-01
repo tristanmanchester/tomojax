@@ -179,7 +179,7 @@ def open_arguments(
     angles = _decode_argument(
         "angles", operation.angles, context, layout_only=purpose == "validate"
     )
-    assert angles is None or isinstance(angles, np.ndarray)
+    angles = input_array("angles", angles)
     result: InputOptions = {
         "angles": angles,
         "declared": options["geometry"],
@@ -197,6 +197,17 @@ def open_arguments(
     if "apply_poses" in options:
         result["apply_poses"] = options["apply_poses"]
     return result
+
+
+def input_array(name: str, value: object) -> np.ndarray | None:
+    """Materialize a small coordinate table, never an entire image stack."""
+    if value is None:
+        return None
+    if not isinstance(value, np.ndarray | jax.Array):
+        raise InvalidParameter(name, f"expected an array of {name}")
+    if value.ndim > 2:
+        raise InvalidParameter(name, f"expected a coordinate table, got shape {value.shape}")
+    return np.asarray(value)
 
 
 def _decode_argument(
@@ -262,6 +273,8 @@ def handle_member(
     if name == "region" and isinstance(member, tj.RegionEstimate):
         return member
     if name not in ("region", "geometry") and isinstance(member, ex.RegisteredArray):
+        if name in ("angles", "poses") and not isinstance(member.data, np.ndarray | jax.Array):
+            raise InvalidParameter(name, f"expected an array of {name}")
         return array_layout(member.data) if shape_only else member.data
     raise InvalidParameter(name, f"{value.handle}.{value.member} has the wrong kind for {name}")
 

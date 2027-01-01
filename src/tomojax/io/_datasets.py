@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import copy
 from dataclasses import dataclass, field, replace
 import os
@@ -51,7 +52,7 @@ __all__ = [
 ]
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Sequence
 
     import jax
 
@@ -123,8 +124,8 @@ def build_geometry_from_dataset_metadata(
 
 def _has_partial_detector(metadata: NXTomoMetadata) -> bool:
     detector = metadata.detector
-    return (
-        isinstance(detector, dict) and not {"nu", "nv", "du", "dv", "det_center"} <= detector.keys()
+    return isinstance(detector, Mapping) and any(
+        detector.get(name) is None for name in ("nu", "nv", "du", "dv", "det_center")
     )
 
 

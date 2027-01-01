@@ -657,10 +657,11 @@ def _restore_slab(
     from ._discrepancy import restored_sirt
     from .types import MLEMReport
 
-    if not finished.reports:  # Older fixed-budget checkpoints saved only planes.
-        return {}
     if config.method == "sirt":
-        return {**restored_sirt(finished)}
+        report = restored_sirt(finished)
+        return {} if report is None else {**report}
+    if not finished.reports:
+        return {}
     record = finished.reports[max(finished.reports)]
     return {**msgspec.convert(record, type=MLEMReport)}
 

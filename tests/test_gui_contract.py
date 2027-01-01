@@ -528,3 +528,46 @@ def test_backprojection_accepts_the_admitted_artifact_after_its_producer_closes(
     assert result.value.volume.shape == grid.shape
     np.testing.assert_array_equal(np.load(stage.private), reference)
     assert not stage.public.exists()
+
+
+@pytest.mark.parametrize("name", ["angles", "poses"])
+@pytest.mark.parametrize("wrong_kind", [False, True])
+def test_worker_coordinate_members_accept_device_arrays_and_reject_stacks(
+    tmp_path, name, wrong_kind
+):
+    import jax.numpy as jnp
+
+    from tests.test_io_workflows import _labeled_dataset
+    from tests.worker_adapter import admitted
+    from tomojax.io import save_dataset
+
+    path = tmp_path / "scan.nxs"
+    save_dataset(path, _labeled_dataset([5, 11, 9, 1], [0, 1, 0, 2]))
+    ref = arrays.Member("python", name)
+    if name == "angles":
+        command = operations.Open(str(path), "scan", angles=ref)
+        data = jnp.array([10.0, 60.0])
+    else:
+        command = operations.Run(operations.Poses(operations.PathInput(str(path)), ref))
+        data = jnp.ones((2, 6))
+    if wrong_kind:
+        data = tj.load_frames(path).counts
+    axes = tuple(
+        arrays.Axis(f"axis{i}", "array", "index", arrays.Uniform(0, 1))
+        for i in range(len(data.shape))
+    )
+    descriptor = arrays.Array(ref, data.shape, str(data.dtype), axes, "1", "array")
+    member = execution.RegisteredArray(data, descriptor)
+    if wrong_kind:
+        operation = command.operation if isinstance(command, operations.Run) else command
+        for request in (operations.Validate(operation), command):
+            with pytest.raises(tj.InvalidParameter) as error:
+                admitted(request, member, Stage(tmp_path), ref)
+            assert error.value.path == name
+    else:
+        handle = admitted(command, member, Stage(tmp_path), ref)
+        try:
+            scan = handle.bind("result").members["scan"]
+            np.testing.assert_allclose(getattr(scan, name), np.asarray(data), rtol=1e-6)
+        finally:
+            handle.dispose()

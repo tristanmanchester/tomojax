@@ -706,6 +706,45 @@ def _cli_flags() -> dict[str, int]:
     return counts
 
 
+_MAPPING_TYPES = {"dict", "Dict", "Mapping", "MutableMapping"}
+
+
+def _open_mapping(annotation: ast.expr, *, state: bool = False) -> bool:
+    """Reject open mappings in reports and any mapping used as solver state."""
+    annotation = _unquote(annotation)
+    if isinstance(annotation, ast.Name | ast.Attribute):
+        return ast.unparse(annotation).rsplit(".", 1)[-1] in _MAPPING_TYPES
+    if isinstance(annotation, ast.Subscript):
+        base = ast.unparse(annotation.value).rsplit(".", 1)[-1]
+        fields = annotation.slice
+        if base == "Literal":
+            return False
+        if base == "Annotated" and isinstance(fields, ast.Tuple) and fields.elts:
+            fields = fields.elts[0]
+        elif base in _MAPPING_TYPES:
+            if state or not isinstance(fields, ast.Tuple) or len(fields.elts) != 2:
+                return True
+            value = _unquote(fields.elts[1])
+            if ast.unparse(value).rsplit(".", 1)[-1] in {"Any", "object"}:
+                return True
+        return _open_mapping(fields, state=state)
+    return any(
+        _open_mapping(child, state=state)
+        for child in ast.iter_child_nodes(annotation)
+        if isinstance(child, ast.expr)
+    )
+
+
+def _state_name(name: str) -> bool:
+    return name.rsplit("_", 1)[-1] in {"state", "flags"}
+
+
+def _state_target(node: ast.expr) -> bool:
+    if isinstance(node, ast.Attribute):
+        return _state_name(node.attr)
+    return isinstance(node, ast.Name) and _state_name(node.id)
+
+
 def _solver_contracts(modules: Modules) -> dict[str, list[str]]:
     """Record remaining weak contracts by owner so unrelated fixes cannot mask new ones."""
     debt: dict[str, set[str]] = {
@@ -717,8 +756,7 @@ def _solver_contracts(modules: Modules) -> dict[str, list[str]]:
     }
 
     def signature(node: ast.FunctionDef | ast.AsyncFunctionDef, owner: str) -> None:
-        result = ast.unparse(_unquote(node.returns)) if node.returns else ""
-        if "dict[str, object]" in result or "dict[str, Any]" in result:
+        if node.returns is None or _open_mapping(node.returns):
             debt["open_reports"].add(owner)
         args = node.args
         choices = {"method", "backend", "interpolation", "data_term", "regularizer", "termination"}
@@ -728,7 +766,11 @@ def _solver_contracts(modules: Modules) -> dict[str, list[str]]:
                 debt["open_choices"].add(f"{owner}.{arg.arg}")
             if annotation == "Callable" or "Callable[...," in annotation:
                 debt["untyped_callbacks"].add(f"{owner}.{arg.arg}")
-            if arg.arg in {"state", "flags"} and annotation.startswith("dict["):
+            if (
+                _state_name(arg.arg)
+                and arg.annotation
+                and _open_mapping(arg.annotation, state=True)
+            ):
                 debt["state_dicts"].add(owner)
         if args.kwarg and (
             not args.kwarg.annotation
@@ -743,25 +785,29 @@ def _solver_contracts(modules: Modules) -> dict[str, list[str]]:
                 signature(node, owner)
         elif (
             isinstance(node, ast.Subscript)
-            and isinstance(node.value, ast.Name)
-            and node.value.id in {"state", "flags"}
+            and _state_target(node.value)
             and isinstance(node.slice, ast.Constant)
             and isinstance(node.slice.value, str)
+        ) or (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"get", "pop", "setdefault"}
+            and _state_target(node.func.value)
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
         ):
             debt["state_dicts"].add(owner)
         elif isinstance(node, ast.AnnAssign | ast.Assign):
             targets = [node.target] if isinstance(node, ast.AnnAssign) else node.targets
-            if any(isinstance(t, ast.Name) and t.id in {"state", "flags"} for t in targets) and (
+            if any(_state_target(t) for t in targets) and (
                 isinstance(node.value, ast.Dict | ast.DictComp)
                 or (
                     isinstance(node.value, ast.Call)
                     and isinstance(node.value.func, ast.Name)
                     and node.value.func.id == "dict"
                 )
-                or (
-                    isinstance(node, ast.AnnAssign)
-                    and ast.unparse(_unquote(node.annotation)).startswith("dict[")
-                )
+                or (isinstance(node, ast.AnnAssign) and _open_mapping(node.annotation, state=True))
             ):
                 debt["state_dicts"].add(owner)
         for child in ast.iter_child_nodes(node):
