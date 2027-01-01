@@ -23,15 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 type Step = w.BeamHardening | w.Paganin | w.RadialDistortion | w.RejectViews | w.Rings | w.Zingers
-type Config = (
-    w.FBPConfig
-    | w.FourierConfig
-    | w.CGLSConfig
-    | w.FISTAConfig
-    | w.SPDHGConfig
-    | w.SIRTConfig
-    | w.MLEMConfig
-)
+Config = w.Config
 type Region = RegionName | Member
 
 

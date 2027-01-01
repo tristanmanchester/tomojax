@@ -3013,6 +3013,15 @@
           "devices": "devices",
           "checkpoint": "checkpoint"
         }
+      },
+      "x-configs": {
+        "fbp": "FBPConfig",
+        "fourier": "FourierConfig",
+        "cgls": "CGLSConfig",
+        "fista": "FISTAConfig",
+        "spdhg": "SPDHGConfig",
+        "sirt": "SIRTConfig",
+        "mlem": "MLEMConfig"
       }
     },
     "Middle": {

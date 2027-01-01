@@ -244,3 +244,8 @@ class Zingers(Record, tag="Zingers"):
 
     threshold: float = 0.1
     size: int = 3
+
+
+type Config = (
+    FBPConfig | FourierConfig | CGLSConfig | FISTAConfig | SPDHGConfig | SIRTConfig | MLEMConfig
+)

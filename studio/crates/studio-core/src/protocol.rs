@@ -640,6 +640,7 @@ impl Response {
 pub struct SchemaCatalog {
     document: Value,
     pub export_formats: Vec<ExportFormat>,
+    reconstruction_configs: BTreeMap<String, String>,
 }
 
 /// One interchange destination advertised by the worker on Export.path.
@@ -708,19 +709,39 @@ pub struct Parameter {
 
 impl SchemaCatalog {
     pub fn new(document: Value) -> Result<Self, String> {
-        if !document.get("$defs").is_some_and(Value::is_object) {
+        let Some(definitions) = document.get("$defs").and_then(Value::as_object) else {
             return Err("The worker description has no parameter definitions".into());
-        }
+        };
         let export_formats = document
             .pointer("/$defs/Export/properties/path/x-formats")
             .map(|v| serde_json::from_value(v.clone()))
             .transpose()
             .map_err(|e| format!("Invalid export format table: {e}"))?
             .unwrap_or_default();
+        let reconstruction_configs = match document.pointer("/$defs/Reconstruct/x-configs") {
+            Some(mapping) => serde_json::from_value(mapping.clone())
+                .map_err(|e| format!("Invalid reconstruction config table: {e}"))?,
+            // Older workers used the method name with a Config suffix.
+            None => definitions
+                .keys()
+                .filter_map(|name| {
+                    Some((
+                        name.strip_suffix("Config")?.to_ascii_lowercase(),
+                        name.clone(),
+                    ))
+                })
+                .collect(),
+        };
         Ok(Self {
             document,
             export_formats,
+            reconstruction_configs,
         })
+    }
+
+    /// The worker's configuration schema for an explicit reconstruction method.
+    pub fn reconstruction_config(&self, method: &str) -> Option<&Value> {
+        self.definition(self.reconstruction_configs.get(method)?)
     }
 
     pub fn document(&self) -> &Value {
@@ -851,6 +872,34 @@ mod tests {
     }
 
     #[test]
+    fn reconstruction_forms_follow_the_workers_config_table() {
+        let mut document: Value =
+            serde_json::from_str(include_str!("../../../../src/tomojax/cli/parameters.json"))
+                .unwrap();
+        let catalog = SchemaCatalog::new(document.clone()).unwrap();
+        let method = catalog
+            .parameters("Reconstruct")
+            .into_iter()
+            .find(|p| p.name == "method")
+            .unwrap();
+        for choice in &method.choices {
+            let name = choice.as_str().unwrap();
+            assert_eq!(
+                catalog.reconstruction_config(name).is_some(),
+                name != "auto",
+                "{name}"
+            );
+        }
+        // An unfamiliar name must work without the legacy naming convention.
+        document["$defs"]["Reconstruct"]["x-configs"]["future"] = Value::from("CGLSConfig");
+        let catalog = SchemaCatalog::new(document).unwrap();
+        assert_eq!(
+            catalog.reconstruction_config("future"),
+            catalog.definition("CGLSConfig")
+        );
+    }
+
+    #[test]
     fn scalar_form_metadata_comes_from_declared_schema() {
         let schema: Value = serde_json::from_str(include_str!(
             "../../../../docs/protocol/operations.schema.json"
@@ -861,6 +910,7 @@ mod tests {
         let method = parameters.iter().find(|p| p.name == "method").unwrap();
         assert_eq!(method.default, Some(Value::String("auto".into())));
         assert!(method.choices.iter().any(|v| v.as_str() == Some("fourier")));
+        assert!(catalog.reconstruction_config("fourier").is_some());
         assert!(
             parameters
                 .iter()

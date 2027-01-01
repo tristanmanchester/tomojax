@@ -28,6 +28,7 @@ import tomojax as tj
 from tomojax import corrections
 from tomojax._parameters import Filter, GeometryName, TiltAbout
 from tomojax.cli._parameter_types import option_types
+from tomojax.recon.api import MethodConfig
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -100,6 +101,8 @@ def render() -> str:
             )
             suffix = "" if default is MISSING else f" = {default!r}"
             lines.append(f"    {field.name}: {annotation}{suffix}".replace("'", '"'))
+    configs = " | ".join(cls.__name__ for cls in get_args(MethodConfig.__value__))
+    lines.extend(["", "", "type Config = (", f"    {configs}", ")"])
     return "\n".join(lines) + "\n"
 
 
@@ -186,6 +189,9 @@ def description() -> dict[str, Any]:
     from tomojax.io.api import format_descriptions
 
     definitions["Export"]["properties"]["path"]["x-formats"] = format_descriptions()
+    definitions["Reconstruct"]["x-configs"] = {
+        cls.method: cls.__name__ for cls in get_args(MethodConfig.__value__)
+    }
     inherit_align_config(definitions)
     for target, source in (
         (op.Slice, op.Reconstruct),
