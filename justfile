@@ -163,11 +163,8 @@ cuda-merge: (cuda-shared "(gpu or cuda or slow or multi_device) and not fresh_gp
 
 [private]
 [parallel]
-cuda-full: (cuda-shared "not fresh_gpu and not stress") test-sharding cuda-storage
-
-# Give the multi-GiB writers one queue so they never compete with each other.
-[private]
-cuda-storage:
+cuda-full: (cuda-shared "not fresh_gpu and not stress") test-sharding
+    # Keep multi-GiB disk writes away from time-sensitive worker launches.
     uv run --no-sync pytest -q -rfEs -m "stress and not fresh_gpu" --junitxml=.artifacts/cuda/storage.xml
 
 [private]

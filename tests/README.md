@@ -7,7 +7,7 @@ Run `just pre-merge HEAD` on a clean checkout with an idle GPU. It runs two chec
 
 Set `TOMOJAX_CUDA_WORKERS=1` to run the shared tests in one worker on a smaller card. JUnit reports go in `.artifacts/cuda/`. Omit the commit from `just test-cuda` to test local edits.
 
-For releases, alignment memory planning and large-file storage, run `just merge-gate` and `just test-cuda-full HEAD`. The full CUDA run includes every test, including the cases already run on CPU. It measures cold GPU peaks before starting the shared workers. A separate process runs the storage tests one at a time alongside those workers.
+For releases, alignment memory planning and large-file storage, run `just merge-gate` and `just test-cuda-full HEAD`. The full CUDA run includes every test, including the cases already run on CPU. It measures cold GPU peaks before starting the shared workers. The multi-GiB storage tests run one at a time after the workers finish.
 
 On a host with two or more GPUs, `just test-cuda-multi HEAD` runs the device sharing tests alone. See [contributor checks](../CONTRIBUTING.md#run-checks).
 

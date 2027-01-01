@@ -11,7 +11,7 @@ if [[ -n ${2:-} ]]; then
     fi
 fi
 unset TOMOJAX_TEST_SHARD
-export JAX_PLATFORMS=cuda,cpu
+export JAX_PLATFORMS=cuda,cpu MPLBACKEND=Agg
 out=.artifacts/cuda
 mkdir -p "$out"
 uv run --no-sync python - "$mode" <<'PY'
