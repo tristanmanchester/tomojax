@@ -1,9 +1,9 @@
 from collections.abc import Iterator
 from itertools import islice
+import json
 import os
 from pathlib import Path
 import sys
-import zlib
 
 import pytest
 
@@ -33,11 +33,33 @@ if str(SRC) not in sys.path:
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Start the slow tests first, and skip ``gpu``-marked tests without a CUDA device."""
+    if output := os.environ.get("TOMOJAX_WRITE_PLAN"):
+        from tests.ci_selection import partition
+
+        timings = Path(os.environ["TOMOJAX_TEST_TIMINGS"])
+        durations = json.loads(timings.read_text()) if timings.exists() else {}
+        assignment = partition(
+            [item.nodeid for item in items], int(os.environ["TOMOJAX_SHARDS"]), durations
+        )
+        Path(output).write_text(json.dumps(assignment))
     if shard := os.environ.get("TOMOJAX_TEST_SHARD"):
-        # "2/4": hosted CI splits the suite among jobs, each taking the tests whose name
-        # hashes to its number.
+        from tests.ci_selection import partition
+
         index, count = (int(part) for part in shard.split("/"))
-        mine = [zlib.crc32(item.nodeid.encode()) % count == index - 1 for item in items]
+        if not 1 <= index <= count:
+            raise pytest.UsageError("expected TOMOJAX_TEST_SHARD in 1/N to N/N")
+        nodes = [item.nodeid for item in items]
+        if plan := os.environ.get("TOMOJAX_TEST_PLAN"):
+            assignment = json.loads(Path(plan).read_text())
+            if set(assignment) != set(nodes) or set(assignment.values()) != set(
+                range(1, count + 1)
+            ):
+                raise pytest.UsageError(
+                    "CPU test collection or shard count differs from the shared plan"
+                )
+        else:
+            assignment = partition(nodes, count, {})
+        mine = [assignment[item.nodeid] == index for item in items]
         config.hook.pytest_deselected(
             items=[item for item, keep in zip(items, mine, strict=True) if not keep]
         )
@@ -97,3 +119,37 @@ def projector_device(request):
     device = jax.devices(request.param)[0]
     with jax.default_device(device):
         yield device
+
+
+# Collect on the xdist controller, which receives reports for every worker.
+_durations: dict[str, float] = {}
+_failed: set[str] = set()
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    if os.environ.get("TOMOJAX_TEST_REPORT") and not worker:
+        node = report.nodeid
+        _durations[node] = _durations.get(node, 0.0) + report.duration
+        if report.failed:
+            _failed.add(node)
+
+
+def pytest_sessionfinish() -> None:
+    if worker or not (output := os.environ.get("TOMOJAX_TEST_REPORT")):
+        return
+    Path(output).write_text(json.dumps(_durations))
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        from tests.ci_selection import changed_tests
+
+        predicted = changed_tests("HEAD^")
+        selected = {n for n in _durations if n.partition("::")[0] in predicted}
+        missed = sorted(_failed - selected)
+        with Path(summary).open("a") as stream:
+            print("### Affected tests (observation only)", file=stream)
+            print(
+                f"Predicted {len(selected)} of {len(_durations)} executed cases. "
+                f"Missed {len(missed)} failures.",
+                file=stream,
+            )
+            for node in missed:
+                print(f"    {node}", file=stream)

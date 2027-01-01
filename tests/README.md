@@ -14,6 +14,24 @@ On a host with two or more GPUs, `just test-cuda-multi` runs the device sharing
 tests alone. Both CUDA commands accept a commit to check against a clean checkout.
 See [contributor checks](../CONTRIBUTING.md#run-checks).
 
+## Hosted CPU tests
+
+CI collects the full CPU selection once and shares the plan and a standalone
+Rust worker with every shard. The planner uses durations from the last successful
+CPU run on main. Without timings, each case starts with equal weight. Small
+parametrized families stay together so JAX can reuse compiled functions.
+A shard fails if its collection differs from the plan.
+
+Each shard also reports which tests a path-based selection would have run and
+lists failures it would have missed. This is observation only. Every case in
+the CPU selection still runs. Shared files and unknown paths select everything.
+
+To inspect a local split, set `TOMOJAX_TEST_SHARD=1/4` when running pytest.
+Set `TOMOJAX_TEST_REPORT` to a temporary JSON path to collect timings, including
+setup and teardown. To reuse a worker, set `TOMOJAX_TEST_WORKER` to the absolute
+path of the matching `tomojax-worker` executable. The CLI launcher also looks
+for that filename on PATH. With no shared executable, the tests build locally.
+
 ## Select a focused check
 
 - `surface` marks explicit public API, CLI, IO/preprocessing, simulation, angle

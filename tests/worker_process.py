@@ -2,6 +2,7 @@
 
 from functools import cache
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -22,6 +23,8 @@ def worker_schema():
 
 @cache
 def binary() -> str:
+    if executable := os.environ.get("TOMOJAX_TEST_WORKER"):
+        return executable
     studio = Path(__file__).resolve().parents[1] / "studio"
     build = subprocess.run(
         [
